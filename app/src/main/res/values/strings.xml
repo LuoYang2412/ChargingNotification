@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">充电提醒</string>
+    <string name="btn_auto_start_settings">自启动/后台白名单</string>
+    <string name="label_monitoring">充电监控</string>
+    <string name="toast_no_exact_alarm_needed">当前系统版本无需此设置</string>
+    <string name="status_notification_ok">通知权限：已开启</string>
+    <string name="status_notification_missing">通知权限：未开启</string>
+    <string name="status_exact_alarm_ok">精确闹钟：已授权</string>
+    <string name="status_exact_alarm_missing">精确闹钟：未授权</string>
+    <string name="status_battery_optimization_ok">电池优化：已豁免</string>
+    <string name="status_battery_optimization_missing">电池优化：未豁免</string>
+    <string name="dialog_notification_title">开启通知权限</string>
+    <string name="dialog_notification_message">未开启通知权限时，充电到 80% 将无法收到提醒。请前往系统设置开启。是否现在前往？</string>
+    <string name="dialog_auto_start_title">允许自启动与后台运行</string>
+    <string name="dialog_auto_start_message">部分手机系统会拦截应用自启动与后台运行，导致充电提醒失效。建议在系统设置中允许本应用自启动。是否现在前往？</string>
+    <string name="dialog_exact_alarm_title">需要精确闹钟权限</string>
+    <string name="dialog_exact_alarm_message">未授权时，手机休眠期间提醒可能延迟数分钟。是否现在授权？</string>
+    <string name="dialog_battery_optimization_title">建议加入电池优化白名单</string>
+    <string name="dialog_battery_optimization_message">部分手机休眠时会拦截后台提醒。加入白名单可确保充电到 80% 时提醒准时到达。是否现在设置？</string>
+    <string name="btn_go_grant">去设置</string>
+    <string name="btn_later">暂不</string>
+    <string name="alert_channel_name">充电提醒</string>
+    <string name="alert_channel_description">充电达到 80% 时提醒</string>
+    <string name="alert_title">充电已达 80%</string>
+    <string name="alert_text">建议拔掉充电器，避免过充</string>
+    <string name="alert_text_with_time">%1$s（%2$s）</string>
+    <string name="monitoring_channel_name">充电监控</string>
+    <string name="monitoring_channel_description">保持后台充电监控运行的状态提示</string>
+    <string name="monitoring_notification_title">充电监控运行中</string>
+    <string name="monitoring_notification_text">正在后台监控充电状态，充电到 80% 时提醒</string>
+</resources>

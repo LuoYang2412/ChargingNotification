@@ -1,0 +1,31 @@
+<resources>
+    <string name="app_name">Charging Notification</string>
+    <string name="btn_auto_start_settings">Auto-start / Background Allowlist</string>
+    <string name="label_monitoring">Charging monitor</string>
+    <string name="toast_no_exact_alarm_needed">Exact alarm settings are not required on this system version</string>
+    <string name="status_notification_ok">Notifications: enabled</string>
+    <string name="status_notification_missing">Notifications: disabled</string>
+    <string name="status_exact_alarm_ok">Exact alarm: granted</string>
+    <string name="status_exact_alarm_missing">Exact alarm: not granted</string>
+    <string name="status_battery_optimization_ok">Battery optimization: exempted</string>
+    <string name="status_battery_optimization_missing">Battery optimization: not exempted</string>
+    <string name="dialog_notification_title">Enable notifications</string>
+    <string name="dialog_notification_message">Without the notification permission, you won\'t get the 80% charging alert. Open system settings to enable it?</string>
+    <string name="dialog_auto_start_title">Allow auto-start and background running</string>
+    <string name="dialog_auto_start_message">Some phones block an app\'s auto-start and background running, which can break charging alerts. Allow this app to auto-start in system settings?</string>
+    <string name="dialog_exact_alarm_title">Exact alarm permission needed</string>
+    <string name="dialog_exact_alarm_message">Without it, alerts may be delayed by several minutes while the device is sleeping. Grant it now?</string>
+    <string name="dialog_battery_optimization_title">Add to battery optimization allowlist?</string>
+    <string name="dialog_battery_optimization_message">Some phones block background alerts while sleeping. Adding the app to the allowlist ensures the 80% alert arrives on time. Set it up now?</string>
+    <string name="btn_go_grant">Go to Settings</string>
+    <string name="btn_later">Not now</string>
+    <string name="alert_channel_name">Charging Alert</string>
+    <string name="alert_channel_description">Alerts when the battery reaches 80%</string>
+    <string name="alert_title">Charging reached 80%</string>
+    <string name="alert_text">Please unplug the charger to avoid overcharging</string>
+    <string name="alert_text_with_time">%1$s (%2$s)</string>
+    <string name="monitoring_channel_name">Charging Monitor</string>
+    <string name="monitoring_channel_description">Status of the background charging monitor</string>
+    <string name="monitoring_notification_title">Charging monitor is running</string>
+    <string name="monitoring_notification_text">Monitoring charging in the background, notified at 80%</string>
+</resources>
