@@ -15,23 +15,29 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.border
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -42,18 +48,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.net.toUri
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.luoyang.chargingnotification.ui.theme.ChargingNotificationTheme
+import com.luoyang.chargingnotification.ui.theme.OnWarningAmber
+import com.luoyang.chargingnotification.ui.theme.SuccessGreen
+import com.luoyang.chargingnotification.ui.theme.WarningAmber
 
 class MainActivity : ComponentActivity() {
 
-    /** 监控开关状态：开启/关闭后即时驱动 UI 刷新 */
-    private var monitoringEnabledState by mutableStateOf(false)
+    /** 监听是否激活：打开应用即激活，停止后关闭 */
+    private var monitoringActive by mutableStateOf(false)
     private var notificationGranted by mutableStateOf(false)
     private var exactAlarmGranted by mutableStateOf(false)
     private var batteryOptimizationExempt by mutableStateOf(false)
@@ -62,13 +72,13 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        monitoringEnabledState = isMonitoringEnabled()
+        monitoringActive = true
         refreshPermissionStates()
         setContent {
             ChargingNotificationTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     MainScreen(
-                        monitoringEnabled = monitoringEnabledState,
+                        monitoringActive = monitoringActive,
                         exactAlarmGranted = exactAlarmGranted,
                         batteryOptimizationExempt = batteryOptimizationExempt,
                         notificationGranted = notificationGranted,
@@ -76,13 +86,14 @@ class MainActivity : ComponentActivity() {
                         onExactAlarmSettings = { openExactAlarmSettings() },
                         onBatteryOptimizationSettings = { openBatteryOptimizationSettings() },
                         onAutoStartSettings = { openAutoStartSettings() },
-                        onToggleMonitoring = { toggleMonitoring() }
+                        onStopMonitoring = { stopMonitoring() },
+                        onStartMonitoring = { startMonitoring() }
                     )
                 }
             }
         }
         maybeStart()
-        maybeSelfWatch()
+        activateMonitoring()
         maybePromptBatteryOptimization()
         maybePromptAutoStart()
     }
@@ -99,10 +110,18 @@ class MainActivity : ComponentActivity() {
         batteryOptimizationExempt = isBatteryOptimizationExempt()
     }
 
-    /** 打开应用即自检：只要监控未被禁用，就重建监控链（保活服务由充电状态驱动拉起） */
-    private fun maybeSelfWatch() {
-        if (!isMonitoringEnabled()) return
+    /** 打开应用即激活监听：启用接收器并重建监控链，正在充电则立即拉起保活服务 */
+    private fun activateMonitoring() {
+        setReceiverEnabled(true)
         ChargingAlarmReceiver.startWatching(this)
+        if (ChargingAlarmReceiver.isChargingNow(this)) {
+            ChargingMonitorService.ensureRunning(this)
+        }
+    }
+
+    private fun startMonitoring() {
+        monitoringActive = true
+        activateMonitoring()
     }
 
     private val requestNotificationPermission =
@@ -193,15 +212,10 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    /** 跳转到系统“电池优化白名单”设置页（部分厂商可能无此入口，需兜底） */
+    /** 跳转到系统“电池优化”设置页，由用户手动选择（符合 Play 政策，不直接请求豁免） */
     private fun openBatteryOptimizationSettings() {
         try {
-            startActivity(
-                Intent(
-                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    "package:$packageName".toUri()
-                )
-            )
+            startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         } catch (_: Exception) {
         }
     }
@@ -227,35 +241,17 @@ class MainActivity : ComponentActivity() {
         openAppDetailSettings()
     }
 
-    /** 开启/关闭监控切换：启用或停用接收器，并让保活服务与监控通知状态即时同步 */
-    private fun toggleMonitoring() {
-        if (monitoringEnabledState) {
-            disableMonitoring()
-        } else {
-            enableMonitoring()
-        }
-    }
-
-    /** 开启监控：启用接收器、重建监控链；若当前正在充电则立即拉起保活服务，让监控状态通知马上出现 */
-    private fun enableMonitoring() {
-        setMonitoringEnabled(true)
-        monitoringEnabledState = true
-        ChargingAlarmReceiver.startWatching(this)
-        if (ChargingAlarmReceiver.isChargingNow(this)) {
-            ChargingMonitorService.ensureRunning(this)
-        }
-    }
-
-    /** 关闭监控：停用接收器、取消监控链、停止保活服务（onDestroy 自动撤销监控状态通知）并撤销提醒 */
-    private fun disableMonitoring() {
-        setMonitoringEnabled(false)
-        monitoringEnabledState = false
+    /** 停止监听与通知：停用接收器、取消监控链、停止保活服务并撤销提醒 */
+    private fun stopMonitoring() {
+        setReceiverEnabled(false)
+        monitoringActive = false
         ChargingMonitorService.stop(this)
         ChargingAlarmReceiver.cancelCheck(this)
         ChargingNotifier.cancel(this)
+        Toast.makeText(this, getString(R.string.toast_monitoring_stopped), Toast.LENGTH_SHORT).show()
     }
 
-    private fun setMonitoringEnabled(enabled: Boolean) {
+    private fun setReceiverEnabled(enabled: Boolean) {
         packageManager.setComponentEnabledSetting(
             ComponentName(this, ChargingAlarmReceiver::class.java),
             if (enabled) {
@@ -265,14 +261,6 @@ class MainActivity : ComponentActivity() {
             },
             PackageManager.DONT_KILL_APP
         )
-    }
-
-    /** 接收器默认可用；仅在被显式停用时才视为关闭 */
-    private fun isMonitoringEnabled(): Boolean {
-        val state = packageManager.getComponentEnabledSetting(
-            ComponentName(this, ChargingAlarmReceiver::class.java)
-        )
-        return state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
     }
 
     private fun isExactAlarmGranted(): Boolean {
@@ -345,7 +333,7 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainScreen(
-    monitoringEnabled: Boolean,
+    monitoringActive: Boolean,
     exactAlarmGranted: Boolean,
     batteryOptimizationExempt: Boolean,
     notificationGranted: Boolean,
@@ -353,7 +341,8 @@ private fun MainScreen(
     onExactAlarmSettings: () -> Unit,
     onBatteryOptimizationSettings: () -> Unit,
     onAutoStartSettings: () -> Unit,
-    onToggleMonitoring: () -> Unit
+    onStopMonitoring: () -> Unit,
+    onStartMonitoring: () -> Unit
 ) {
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -361,8 +350,8 @@ private fun MainScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.app_name)) },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primaryContainer,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
                 )
             )
         }
@@ -371,71 +360,202 @@ private fun MainScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            MonitoringSwitch(
-                monitoringEnabled = monitoringEnabled,
-                onToggle = onToggleMonitoring
+            StatusCard(monitoringActive = monitoringActive)
+            ToggleButton(
+                active = monitoringActive,
+                onStop = onStopMonitoring,
+                onStart = onStartMonitoring
             )
-            ActionButton(
-                stringResource(
-                    if (notificationGranted) R.string.status_notification_ok
-                    else R.string.status_notification_missing
-                ),
-                onNotificationSettings
+            PermissionCard(
+                notificationGranted = notificationGranted,
+                exactAlarmGranted = exactAlarmGranted,
+                batteryOptimizationExempt = batteryOptimizationExempt,
+                onNotificationSettings = onNotificationSettings,
+                onExactAlarmSettings = onExactAlarmSettings,
+                onBatteryOptimizationSettings = onBatteryOptimizationSettings,
+                onAutoStartSettings = onAutoStartSettings
             )
-            ActionButton(
-                stringResource(
-                    if (exactAlarmGranted) R.string.status_exact_alarm_ok
-                    else R.string.status_exact_alarm_missing
-                ),
-                onExactAlarmSettings
-            )
-            ActionButton(
-                stringResource(
-                    if (batteryOptimizationExempt) R.string.status_battery_optimization_ok
-                    else R.string.status_battery_optimization_missing
-                ),
-                onBatteryOptimizationSettings
-            )
-            ActionButton(stringResource(R.string.btn_auto_start_settings), onAutoStartSettings)
         }
     }
 }
 
 @Composable
-private fun MonitoringSwitch(monitoringEnabled: Boolean, onToggle: () -> Unit) {
-    Row(
+private fun StatusCard(monitoringActive: Boolean) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (monitoringActive) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceVariant
+            }
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(14.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (monitoringActive) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outline
+                        )
+                )
+                Text(
+                    text = stringResource(
+                        if (monitoringActive) R.string.status_monitoring_active
+                        else R.string.status_monitoring_stopped
+                    ),
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Text(
+                text = stringResource(
+                    if (monitoringActive) R.string.status_monitoring_hint
+                    else R.string.status_monitoring_hint_stopped
+                ),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToggleButton(active: Boolean, onStop: () -> Unit, onStart: () -> Unit) {
+    Button(
+        onClick = if (active) onStop else onStart,
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
-            .clip(CircleShape)
-            .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
+            .height(52.dp),
+        shape = RoundedCornerShape(16.dp),
+        colors = if (active) {
+            ButtonDefaults.buttonColors(
+                containerColor = WarningAmber,
+                contentColor = OnWarningAmber
+            )
+        } else {
+            ButtonDefaults.buttonColors()
+        }
     ) {
         Text(
-            text = stringResource(R.string.label_monitoring),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Spacer(modifier = Modifier.width(8.dp))
-        Switch(
-            checked = monitoringEnabled,
-            onCheckedChange = { onToggle() }
+            text = stringResource(
+                if (active) R.string.btn_stop_monitoring else R.string.btn_start_monitoring
+            ),
+            style = MaterialTheme.typography.titleMedium
         )
     }
 }
 
 @Composable
-private fun ActionButton(text: String, onClick: () -> Unit) {
-    Button(
-        onClick = onClick,
+private fun PermissionCard(
+    notificationGranted: Boolean,
+    exactAlarmGranted: Boolean,
+    batteryOptimizationExempt: Boolean,
+    onNotificationSettings: () -> Unit,
+    onExactAlarmSettings: () -> Unit,
+    onBatteryOptimizationSettings: () -> Unit,
+    onAutoStartSettings: () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant
+        )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = stringResource(R.string.section_settings),
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 20.dp, top = 20.dp, end = 20.dp, bottom = 8.dp)
+            )
+            PermissionItem(
+                title = stringResource(R.string.title_notification),
+                granted = notificationGranted,
+                onClick = onNotificationSettings
+            )
+            PermissionItem(
+                title = stringResource(R.string.title_exact_alarm),
+                granted = exactAlarmGranted,
+                onClick = onExactAlarmSettings
+            )
+            PermissionItem(
+                title = stringResource(R.string.title_battery_optimization),
+                granted = batteryOptimizationExempt,
+                onClick = onBatteryOptimizationSettings
+            )
+            PermissionItem(
+                title = stringResource(R.string.title_auto_start),
+                granted = null,
+                onClick = onAutoStartSettings
+            )
+        }
+    }
+}
+
+@Composable
+private fun PermissionItem(title: String, granted: Boolean?, onClick: () -> Unit) {
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(48.dp)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(text)
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(statusDotColor(granted))
+        )
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.weight(1f)
+        )
+        StatusBadge(granted = granted)
     }
+}
+
+@Composable
+private fun statusDotColor(granted: Boolean?): Color = when (granted) {
+    true -> SuccessGreen
+    false -> WarningAmber
+    null -> MaterialTheme.colorScheme.primary
+}
+
+@Composable
+private fun StatusBadge(granted: Boolean?) {
+    val (textRes, color) = when (granted) {
+        true -> R.string.badge_granted to SuccessGreen
+        false -> R.string.badge_missing to WarningAmber
+        null -> R.string.badge_action to MaterialTheme.colorScheme.primary
+    }
+    Text(
+        text = stringResource(textRes),
+        style = MaterialTheme.typography.labelMedium,
+        color = color,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color.copy(alpha = 0.15f))
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+    )
 }
