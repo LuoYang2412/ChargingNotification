@@ -106,6 +106,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         refreshPermissionStates()
+        if (monitoringActive) {
+            registerPowerReceiver()
+        }
     }
 
     override fun onDestroy() {
@@ -132,6 +135,7 @@ class MainActivity : ComponentActivity() {
     /** 开启监听：启用接收器并安排首次检查 */
     private fun activateMonitoring() {
         setReceiverEnabled(true)
+        registerPowerReceiver()
         ChargingAlarmReceiver.scheduleInitialCheck(this)
     }
 
