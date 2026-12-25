@@ -31,8 +31,4 @@
     <string name="alert_title">充电已达 80%</string>
     <string name="alert_text">建议拔掉充电器，避免过充</string>
     <string name="alert_text_with_time">%1$s（%2$s）</string>
-    <string name="monitoring_channel_name">充电监控</string>
-    <string name="monitoring_channel_description">保持后台充电监控运行的状态提示</string>
-    <string name="monitoring_notification_title">充电监控运行中</string>
-    <string name="monitoring_notification_text">正在后台监控充电状态，充电到 80% 时提醒</string>
 </resources>

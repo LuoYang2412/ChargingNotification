@@ -31,8 +31,4 @@
     <string name="alert_title">Charging reached 80%</string>
     <string name="alert_text">Please unplug the charger to avoid overcharging</string>
     <string name="alert_text_with_time">%1$s (%2$s)</string>
-    <string name="monitoring_channel_name">Charging Monitor</string>
-    <string name="monitoring_channel_description">Status of the background charging monitor</string>
-    <string name="monitoring_notification_title">Charging monitor is running</string>
-    <string name="monitoring_notification_text">Monitoring charging in the background, notified at 80%</string>
 </resources>

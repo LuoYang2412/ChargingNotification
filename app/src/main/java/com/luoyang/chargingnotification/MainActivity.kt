@@ -4,7 +4,9 @@ import android.Manifest
 import android.app.AlarmManager
 import android.app.AlertDialog
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -62,17 +64,18 @@ import com.luoyang.chargingnotification.ui.theme.WarningAmber
 
 class MainActivity : ComponentActivity() {
 
-    /** 监听是否激活：打开应用即激活，停止后关闭 */
+    /** 以接收器启用状态为持久化依据 */
     private var monitoringActive by mutableStateOf(false)
     private var notificationGranted by mutableStateOf(false)
     private var exactAlarmGranted by mutableStateOf(false)
     private var batteryOptimizationExempt by mutableStateOf(false)
+    private var powerReceiver: ChargingAlarmReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        monitoringActive = true
+        monitoringActive = isMonitoringActive()
         refreshPermissionStates()
         setContent {
             ChargingNotificationTheme {
@@ -93,7 +96,9 @@ class MainActivity : ComponentActivity() {
             }
         }
         maybeStart()
-        activateMonitoring()
+        if (monitoringActive) {
+            activateMonitoring()
+        }
         maybePromptBatteryOptimization()
         maybePromptAutoStart()
     }
@@ -103,20 +108,31 @@ class MainActivity : ComponentActivity() {
         refreshPermissionStates()
     }
 
-    /** 从系统设置返回后重新读取权限状态，驱动界面即时刷新 */
+    override fun onDestroy() {
+        unregisterPowerReceiver()
+        super.onDestroy()
+    }
+
+    /** 回到前台时刷新权限状态 */
     private fun refreshPermissionStates() {
         notificationGranted = isNotificationGranted()
         exactAlarmGranted = isExactAlarmGranted()
         batteryOptimizationExempt = isBatteryOptimizationExempt()
     }
 
-    /** 打开应用即激活监听：启用接收器并重建监控链，正在充电则立即拉起保活服务 */
+    /** 读取监听开关：接收器启用状态，重启后仍保留 */
+    private fun isMonitoringActive(): Boolean {
+        val state = packageManager.getComponentEnabledSetting(
+            ComponentName(this, ChargingAlarmReceiver::class.java)
+        )
+        return state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED &&
+                state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED_USER
+    }
+
+    /** 开启监听：启用接收器并安排首次检查 */
     private fun activateMonitoring() {
         setReceiverEnabled(true)
-        ChargingAlarmReceiver.startWatching(this)
-        if (ChargingAlarmReceiver.isChargingNow(this)) {
-            ChargingMonitorService.ensureRunning(this)
-        }
+        ChargingAlarmReceiver.scheduleInitialCheck(this)
     }
 
     private fun startMonitoring() {
@@ -136,12 +152,12 @@ class MainActivity : ComponentActivity() {
     private fun maybeStart() {
         if (!isNotificationGranted()) {
             if (!prefs().getBoolean(KEY_NOTIFICATION_REQUESTED, false)) {
-                // 初次启动：先弹运行时授权请求
+                // 首次启动：请求通知权限
                 prefs().edit { putBoolean(KEY_NOTIFICATION_REQUESTED, true) }
                 requestNotificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 return
             }
-            // 已请求过但未授权（被拒 / 不再询问）：引导去系统设置开启，并继续后续权限流程
+            // 曾被拒绝：引导去系统设置开启
             maybePromptNotificationSettings()
             maybePromptExactAlarm()
             return
@@ -149,7 +165,7 @@ class MainActivity : ComponentActivity() {
         maybePromptExactAlarm()
     }
 
-    /** 首次被拒绝通知权限时弹一次引导，去系统设置手动开启（用标志防重复打扰） */
+    /** 仅首次弹引导，指引去系统设置开启通知 */
     private fun maybePromptNotificationSettings() {
         if (prefs().getBoolean(KEY_NOTIFICATION_SETTINGS_PROMPTED, false)) return
         prefs().edit { putBoolean(KEY_NOTIFICATION_SETTINGS_PROMPTED, true) }
@@ -161,7 +177,7 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    /** 首次检测到未授权精确闹钟时引导一次（用标志防重复打扰） */
+    /** 仅首次弹引导，开通精确闹钟权限 */
     private fun maybePromptExactAlarm() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         if (prefs().getBoolean(KEY_EXACT_ALARM_PROMPTED, false)) return
@@ -175,7 +191,7 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    /** 首次检测到可优化但未加入电池白名单时引导一次（用标志防重复打扰） */
+    /** 仅首次弹引导，加入电池优化白名单 */
     private fun maybePromptBatteryOptimization() {
         if (isBatteryOptimizationExempt()) return
         if (prefs().getBoolean(KEY_BATTERY_OPTIMIZATION_PROMPTED, false)) return
@@ -188,19 +204,19 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    /** 是否已被系统免除电池优化（白名单内，Doze/App Standby 对其不再受限） */
+    /** 是否已加入电池优化白名单 */
     private fun isBatteryOptimizationExempt(): Boolean {
         return getSystemService(PowerManager::class.java)
             .isIgnoringBatteryOptimizations(packageName)
     }
 
-    /** 通知权限是否已授权（Android 12L 及以下无需运行时授权，视为已开启） */
+    /** TIRAMISU 以下无需运行时通知权限 */
     private fun isNotificationGranted(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
                 checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     }
 
-    /** 首次提示一次“自启动/后台白名单”设置（国产 ROM 关键但无判定 API，仅引导） */
+    /** 国产 ROM 需手动设置自启动，仅首次引导（无判定 API） */
     private fun maybePromptAutoStart() {
         if (prefs().getBoolean(KEY_AUTO_START_PROMPTED, false)) return
         prefs().edit { putBoolean(KEY_AUTO_START_PROMPTED, true) }
@@ -212,7 +228,7 @@ class MainActivity : ComponentActivity() {
             .show()
     }
 
-    /** 跳转到系统“电池优化”设置页，由用户手动选择（符合 Play 政策，不直接请求豁免） */
+    /** 跳转系统设置页，由用户手动选择（不直接请求豁免） */
     private fun openBatteryOptimizationSettings() {
         try {
             startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
@@ -220,12 +236,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 跳转到厂商“自启动/后台运行”设置页；识别不到厂商入口时兜底打开应用详情页 */
+    /** 跳转厂商自启动设置页，无入口时回退应用详情页 */
     private fun openAutoStartSettings() {
         openOemSettings(OEM_AUTO_START_ACTIVITIES)
     }
 
-    /** 依次尝试跳转厂商设置页的显式组件，全部失败则回退到本应用详情页 */
+    /** 逐个尝试厂商入口，全部失败则打开应用详情页 */
     private fun openOemSettings(targets: List<Pair<String, String>>) {
         for ((pkg, cls) in targets) {
             try {
@@ -241,14 +257,32 @@ class MainActivity : ComponentActivity() {
         openAppDetailSettings()
     }
 
-    /** 停止监听与通知：停用接收器、取消监控链、停止保活服务并撤销提醒 */
+    /** 停止监听：停用接收器、取消检查并撤销提醒 */
     private fun stopMonitoring() {
         setReceiverEnabled(false)
         monitoringActive = false
-        ChargingMonitorService.stop(this)
+        unregisterPowerReceiver()
         ChargingAlarmReceiver.cancelCheck(this)
-        ChargingNotifier.cancel(this)
+        ChargingNotifier.cancelAlert(this)
         Toast.makeText(this, getString(R.string.toast_monitoring_stopped), Toast.LENGTH_SHORT).show()
+    }
+
+    private fun registerPowerReceiver() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return
+        if (powerReceiver != null) return
+        val receiver = ChargingAlarmReceiver()
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        powerReceiver = receiver
+    }
+
+    private fun unregisterPowerReceiver() {
+        val receiver = powerReceiver ?: return
+        powerReceiver = null
+        unregisterReceiver(receiver)
     }
 
     private fun setReceiverEnabled(enabled: Boolean) {
@@ -267,7 +301,7 @@ class MainActivity : ComponentActivity() {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.S || getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
     }
 
-    /** 跳转到系统本应用信息页（通知权限的管理入口） */
+    /** 跳转本应用系统设置页 */
     private fun openAppDetailSettings() {
         try {
             startActivity(
@@ -280,7 +314,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** 跳转到系统“闹钟和提醒”特殊访问设置页（精确闹钟权限的管理入口） */
+    /** 跳转系统“闹钟和提醒”设置页 */
     private fun openExactAlarmSettings() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
             Toast.makeText(
@@ -312,16 +346,16 @@ class MainActivity : ComponentActivity() {
         private const val KEY_BATTERY_OPTIMIZATION_PROMPTED = "battery_optimization_prompted"
         private const val KEY_AUTO_START_PROMPTED = "auto_start_prompted"
 
-        /** 国内主流厂商“自启动/后台运行”设置页的显式组件（按猜中率从高到低排列，逐个尝试） */
+        /** 主流厂商自启动设置页组件，优先度从高到低 */
         private val OEM_AUTO_START_ACTIVITIES = listOf(
-            // MIUI / HyperOS
+            // 小米 / 红米
             "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
-            // EMUI / HarmonyOS / 荣耀
+            // 华为 / 荣耀
             "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
-            // ColorOS（OPPO / 一加）
+            // OPPO / 一加
             "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
             "com.oplus.safecenter" to "com.oplus.safecenter.startupapp.StartupAppListActivity",
-            // OriginOS / FuntouchOS（vivo / iQOO）
+            // vivo / iQOO
             "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
             "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.BgStartUpManager",
             // 三星
